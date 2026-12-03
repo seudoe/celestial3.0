@@ -1,0 +1,16 @@
+[submodule "gapfill"]
+	path = gapfill
+	url = https://github.com/jashmadhani/gapfill.git
+	branch = ui/assist-redesign
+[submodule "location-recogniser"]
+	path = location-recogniser
+	url = https://github.com/seudoe/location-recogniser.git
+	branch = lan-call
+[submodule "trip-planner"]
+	path = trip-planner
+	url = https://github.com/seudoe/trip-planner.git
+	branch = main
+[submodule "toure"]
+	path = toure
+	url = https://github.com/seudoe/toure.git
+	branch = mahjash
