@@ -2,13 +2,13 @@
 
 This workspace contains four related projects built around personalized dynamic tour planning, live itinerary operations, and offline traveler safety.
 
-The first three repositories—**`gapfill`**, **`trip-planner`**, and **`location-recogniser`**—were built as focused standalone components, and **`toure`** is the unified production application created by combining their architectures, algorithms, data models, and UI/UX system.
+The first three repositories—**`gapfill`**, **`trip-planner`**, and **`location-recogniser`** ([`location-recogniser-future/`](./location-recogniser-future), `main` branch)—were built as focused standalone components, and **`toure`** is the unified production application created by combining their architectures, algorithms, data models, and UI/UX system.
 
 ```mermaid
 flowchart LR
   G["gapfill (TourCraft)<br/>Group ML fit, disruption recovery,<br/>digital twin, HITL payments & UI system"] --> T["toure<br/>Unified Next.js + FastAPI/LangGraph<br/>+ MongoDB platform"]
   TP["trip-planner<br/>MongoDB + LangGraph pipeline,<br/>live POI retrieval, dwell & 2-opt routing"] --> T
-  LR["location-recogniser<br/>Offline/weak-GPS landmark localization,<br/>voice/phone helpline & safe-exit routing"] -. "Separate safety server &<br/>User.lastKnownLocation schema" .-> T
+  LR["location-recogniser-future<br/>Offline/weak-GPS landmark localization,<br/>Twilio ConversationRelay & safe-exit routing"] -. "Separate safety server &<br/>User.lastKnownLocation schema" .-> T
 ```
 
 ---
@@ -19,7 +19,7 @@ flowchart LR
 |---|---|---|---|---|
 | [`gapfill/`](./gapfill) | End-to-end traveler, operator, and vendor prototype (**TourCraft**) | FastAPI, SQLAlchemy, scikit-learn, React 19, Tailwind v4, MapLibre GL | SQLite (`tourcraft.db`) / PostgreSQL | Source of group-aware ML models, disruption adaptation, digital twin, HITL payment gate, QR tickets, and UI design system |
 | [`trip-planner/`](./trip-planner) | Headless AI itinerary generator and conversational editor | FastAPI, LangGraph (Python), Motor, React, TypeScript, Vite, Leaflet | MongoDB | Source of live place retrieval (Google Places / Geoapify), hotel centroid selection, dwell/distance/2-opt routing, and card-level editing concepts |
-| [`location-recogniser/`](./location-recogniser) | Offline / stale-GPS tourist safety helpline & landmark locator | Next.js 16, custom HTTPS/WS server (`server.js`), LangGraph.js, Groq, Turf.js, Leaflet | JSON seed data (`fences`, `landmarks`, `proximity`, `sessions`) | Standalone safety server for signal-loss recovery; its `lastKnownLocation` context is modeled in `toure`'s MongoDB `User` schema |
+| [`location-recogniser-future/`](./location-recogniser-future) | Offline / stale-GPS tourist safety helpline & landmark locator (`main` branch) | Next.js 16, Twilio ConversationRelay WS relay (`scripts/relay-server.js`), LangGraph.js, Groq, Google Maps JS API, Turf.js | JSON seed data (`data/`) & file-backed `.session-store.json` | Standalone safety server for signal-loss recovery; its `lastKnownLocation` context is modeled in `toure`'s MongoDB `User` schema |
 | [`toure/`](./toure) | Unified traveler platform combining the components above | Next.js 16 (TypeScript), Tailwind v4, Mongoose, MapLibre GL, ImageKit + FastAPI/LangGraph `agent-service` | MongoDB (Mongoose) | Combines `gapfill`'s UX, ML, disruptions, digital twin, and payment gate with `trip-planner`'s live planning pipeline and `location-recogniser`'s safety hooks |
 
 ---
@@ -55,18 +55,19 @@ While `gapfill` relies on a seeded destination catalog, `trip-planner` was built
 
 ---
 
-## 3. `location-recogniser/` — Offline / Stale-GPS Voice Safety Helpline
+## 3. `location-recogniser-future/` — Offline / Stale-GPS Voice Safety Helpline (`location-recogniser` `main`)
 
-`location-recogniser` is a standalone safety module designed for tourists who get lost or lose cellular data inside a geofenced complex (such as a temple courtyard or heritage fort). It runs separately from the main trip backend and follows one core design rule: **geometry narrows, language disambiguates**.
+`location-recogniser-future` (the `main` branch of `location-recogniser`) is a standalone safety module designed for tourists who get lost or lose cellular data inside a geofenced complex (such as a temple courtyard or heritage fort) or along a tracked route. It runs separately from the main trip backend and follows one core design rule: **geometry narrows, language disambiguates**.
 
 * **Stateful LangGraph.js Agent (`lib/agent/graph.js`)**:
-  * **Context & Signal Extraction**: `gather_context` reads the last known GPS ping, staleness, and geofence (`data/fences.json`, `landmarks.json`, `proximity.json`); `interpret_description` extracts visual landmarks, discriminator answers, confirmations, corrections/disputes, distress, and emergency/human-escalation triggers via Groq (`openai/gpt-oss-120b`).
-  * **Spatial Narrowing (`lib/geo/`, `lib/tools/`)**: Filters landmarks within the geofence and search radius (Turf.js + haversine + precomputed proximity/bearing data). If GPS is stale and transport mode is unknown, `ask_transport_mode` adjusts the search radius before narrowing further; `find_discriminators` picks distinguishing questions between remaining candidates.
-  * **Confirmation, Routing & Escalation**: Once narrowed to one landmark, `confirm_location` confirms with the caller before `route_to_safety` delivers spoken walking directions to the nearest safe exit/medical/transport gate (using spoken compass words). Stalled searches, emergencies, or explicit human requests escalate via `escalateNode` (`data/escalations.log`), while `post_resolution_chat` and `post_escalation_chat` handle follow-up questions and location disputes.
-* **Voice & LAN Phone Server (`server.js`, `lib/call/callServer.js`, `app/calls/page.js`)**:
-  * Wraps Next.js in a self-signed HTTPS server (`.certs/`) so mobile browsers allow microphone and Web Speech API access on a LAN (`/phone.html`).
-  * Accepts `POST /api/call/upgrade` + WebSocket calls (`/ws/call`) and broadcasts live call transcripts and agent state to the operator monitor (`/calls` via `/ws/monitor`).
-* **Evaluation Harness (`lib/eval/`)**: Replays scripted scenarios (`data/scenarios.json`) using an LLM user simulator (`userSimulator.js`) to measure resolution accuracy, wrong-answer rates, and escalation rates, alongside a 163-test Vitest suite.
+  * **Context & Signal Extraction**: `gather_context` reads live session data (`lib/session/store.js`, backed by `.session-store.json`) and fallback geofence seed data (`data/fences.json`, `landmarks.json`, `proximity.json`); `interpret_description` extracts visual landmarks, discriminator answers, confirmations, corrections/disputes, distress, and emergency/human-escalation triggers via Groq (`openai/gpt-oss-120b`).
+  * **Spatial Narrowing & Google Maps Integration (`lib/geo/`, `lib/tools/`, `lib/maps/googleMaps.js`)**: Filters landmarks within the geofence and search radius (Turf.js + haversine + precomputed bearing/proximity data, enriched with Google Places when configured). If GPS is stale and transport mode is unknown, `ask_transport_mode` adjusts the search radius before narrowing further; `find_discriminators` picks distinguishing questions between remaining candidates.
+  * **Confirmation, Routing & Escalation**: Once narrowed to one landmark, `confirm_location` confirms with the caller before `route_to_safety` delivers spoken walking directions to the nearest safe exit/medical/transport gate (via Google Routes API with haversine/spoken-compass fallback). Stalled searches, emergencies, or explicit human requests escalate via `escalateNode` (`data/escalations.log`), while `post_resolution_chat` and `post_escalation_chat` handle follow-up questions and location disputes.
+* **Twilio ConversationRelay Voice Pipeline & Map Harness (`app/api/twilio/`, `scripts/relay-server.js`, `app/components/FenceMap.js`)**:
+  * `/api/twilio/twiml` validates HMAC-SHA1 `X-Twilio-Signature` headers (for both `GET` and `POST` webhooks) and returns TwiML `<Connect><ConversationRelay>` pointing Twilio to `TWILIO_RELAY_WS_URL` with `<Parameter name="callerPhone" />` and `callSid`; `/api/twilio/call` triggers outbound calls (with local simulation fallback).
+  * `scripts/relay-server.js` hosts the standalone WebSocket relay on `RELAY_PORT` (default `8081`), handling Twilio ConversationRelay speech turns (`setup`, `prompt`, `interrupt`) on `/` and streaming live transcripts/state to `LiveCallsPanel.js` over `/monitor`.
+  * The web UI pairs `SessionControlPanel.js` (`/api/sessions`, `/api/simulate-move`) and Google Maps (`FenceMap.js` with a 10 km geofence overlay) with the chat/voice panel and LangGraph debug inspector.
+* **Evaluation Harness (`lib/eval/`)**: Replays scripted scenarios (`data/scenarios.json`) using an LLM user simulator (`userSimulator.js`) to measure resolution accuracy, wrong-answer rates, and escalation rates, alongside a 177-test Vitest suite.
 
 ---
 
@@ -146,9 +147,10 @@ npm install
 npm run dev
 ```
 
-### `location-recogniser` (Standalone Safety Helpline Server)
+### `location-recogniser-future` (Standalone Safety Helpline & Relay Server)
 ```bash
-cd location-recogniser
+cd location-recogniser-future
 npm install
-npm run dev   # starts custom HTTPS + WebSocket server on port 3100 (or HTTPS=0 for HTTP)
+npm run dev     # starts Next.js app (default http://localhost:3000)
+npm run relay   # starts Twilio ConversationRelay WS server (default port 8081)
 ```
